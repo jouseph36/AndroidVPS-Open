@@ -1,0 +1,13 @@
+*.ipa
+*.apk
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+.env
+.env.*
+Payload/
+brand/
+classes/
+dex/
+.DS_Store

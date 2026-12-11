@@ -1,0 +1,67 @@
+name: Build Android VPS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'ios/**'
+      - 'assets/**'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create and build iOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p Payload/AndroidVPS.app
+          cat > Payload/AndroidVPS.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          <key>CFBundleIdentifier</key><string>com.jouseph.androidvps</string>
+          <key>CFBundleExecutable</key><string>AndroidVPS</string>
+          <key>CFBundleName</key><string>AndroidVPS</string>
+          <key>CFBundleDisplayName</key><string>Android VPS</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleVersion</key><string>4</string>
+          <key>CFBundleShortVersionString</key><string>1.3</string>
+          <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>MinimumOSVersion</key><string>16.0</string>
+          <key>LSRequiresIPhoneOS</key><true/>
+          <key>UIDeviceFamily</key><array><integer>1</integer></array>
+          <key>UILaunchScreen</key><dict/>
+          <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+          <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+          <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict>
+          </dict>
+          </plist>
+          PLIST
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -target arm64-apple-ios16.0 -sdk "$SDK" -framework UIKit -framework WebKit ios/App.swift -o Payload/AndroidVPS.app/AndroidVPS
+          python3 -m venv "$RUNNER_TEMP/brand-venv"
+          "$RUNNER_TEMP/brand-venv/bin/python" -m pip install --disable-pip-version-check Pillow==11.3.0
+          "$RUNNER_TEMP/brand-venv/bin/python" assets/generate_icon.py brand
+          cp brand/AppIcon60x60@2x.png brand/AppIcon60x60@3x.png Payload/AndroidVPS.app/
+          sips -g pixelWidth -g pixelHeight Payload/AndroidVPS.app/AppIcon60x60@3x.png
+          plutil -lint Payload/AndroidVPS.app/Info.plist
+          xcrun lipo Payload/AndroidVPS.app/AndroidVPS -verify_arch arm64
+          file Payload/AndroidVPS.app/AndroidVPS
+          zip -qry AndroidVPS.ipa Payload
+          unzip -t AndroidVPS.ipa
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AndroidVPS-iOS-v1.3
+          path: |
+            AndroidVPS.ipa
+            brand/AndroidVPS-logo.png
+          if-no-files-found: error
+          retention-days: 7

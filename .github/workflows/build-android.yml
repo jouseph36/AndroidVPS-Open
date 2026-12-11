@@ -1,0 +1,88 @@
+name: Build Android VPS APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-android.yml'
+      - 'android/**'
+      - 'assets/**'
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and sign APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p res/drawable classes dex
+          cat > AndroidManifest.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.jouseph.androidvps"
+              android:versionCode="3" android:versionName="1.2">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="Android VPS" android:icon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:allowBackup="false" android:usesCleartextTraffic="false">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:hardwareAccelerated="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          XML
+          cat > res/drawable/ic_launcher.xml <<'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#102C22" android:pathData="M0,0H108V108H0Z"/>
+              <path android:fillColor="#69E3A6" android:pathData="M29,46Q29,23 54,23Q79,23 79,46V71Q79,80 70,80H38Q29,80 29,71Z M38,26L32,17L36,14L44,24Z M70,26L64,24L72,14L76,17Z"/>
+              <path android:fillColor="#102C22" android:pathData="M40,38a3,3 0,1 0,6 0a3,3 0,1 0,-6 0 M62,38a3,3 0,1 0,6 0a3,3 0,1 0,-6 0 M39,59H69V64H39Z"/>
+          </vector>
+          XML
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-35/android.jar" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
+          if [ ! -x "$SDK/build-tools/35.0.0/aapt2" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          BT="$SDK/build-tools/35.0.0"
+          PLATFORM="$SDK/platforms/android-35/android.jar"
+          python3 -m venv "$RUNNER_TEMP/brand-venv"
+          "$RUNNER_TEMP/brand-venv/bin/python" -m pip install --disable-pip-version-check Pillow==11.3.0
+          "$RUNNER_TEMP/brand-venv/bin/python" assets/generate_icon.py brand
+          cp -R brand/res/. res/
+          "$BT/aapt2" compile --dir res -o resources.zip
+          "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml -o unsigned.apk resources.zip
+          javac -encoding UTF-8 -source 8 -target 8 -cp "$PLATFORM" -d classes android/src/com/jouseph/androidvps/MainActivity.java
+          jar cf app-classes.jar -C classes .
+          "$BT/d8" --lib "$PLATFORM" --min-api 24 --output dex app-classes.jar
+          zip -q -j unsigned.apk dex/classes.dex
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/androidvps-test.jks" -storepass android -keypass android -alias androidvps -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android VPS Test"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/androidvps-test.jks" --ks-pass pass:android --key-pass pass:android --ks-key-alias androidvps --out AndroidVPS.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs AndroidVPS.apk
+          "$BT/zipalign" -c 4 AndroidVPS.apk
+          "$BT/aapt2" dump badging AndroidVPS.apk
+          unzip -t AndroidVPS.apk
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AndroidVPS-Android-v1.2
+          path: |
+            AndroidVPS.apk
+            brand/AndroidVPS-logo.png
+          if-no-files-found: error
+          retention-days: 14
